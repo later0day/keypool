@@ -79,6 +79,12 @@ export interface Config {
   debounceMs?: number
   /** Pool declarations keyed by the pool reference the adapter asks for. */
   pools?: Record<string, PoolConfig>
+  /** Observe LLM quota/rate-limit feedback; defaults to true. */
+  cooldownEnabled?: boolean
+  /** Minimum cooldown after quota/rate-limit feedback, in milliseconds. */
+  cooldownMs?: number
+  /** Upper bound on provider-requested cooldown, in milliseconds. */
+  cooldownMaxMs?: number
   /** Display metadata for the settings card; written by the Host from resolved pools. */
   poolInfo?: Volatile<PoolInfo[]>
   /** Member references the user has disabled from rotation; managed through the Settings card. */
@@ -92,6 +98,9 @@ export const Config = z.object({
   watch: z.boolean().default(true),
   debounceMs: z.number().min(0).default(100),
   pools: z.dict(poolConfig).default({}),
+  cooldownEnabled: z.boolean().default(true),
+  cooldownMs: z.number().min(1).max(86400000).default(60000),
+  cooldownMaxMs: z.number().min(1).max(86400000).default(3600000),
   poolInfo: z.array(poolInfo).default([]).volatile(),
   disabled: z.array(z.string()).default([]).volatile(),
 })

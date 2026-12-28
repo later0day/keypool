@@ -4,6 +4,10 @@
 
 轮换的[凭据](../credentials/README.zh.md)提供方：一个池引用，多个成员键，按策略挑选。
 
+## 兼容性
+
+已使用生产 Harness `0.4.0-alpha.2` 的真实包 API 验证，包括真实 `Context` 与 `LlmRuntime` 冷却测试。现在凭据、凭据本地后端、LLM 和设置 peer 均精确固定为 `0.4.0-alpha.2`；原有 0.3 时代测试仍保留在测试套件中。
+
 它子类化 [`credentials-local`](../credentials-local/README.zh.md)。*池引用*是适配器所请求的名字（例如 `QWEN_API_KEY`）；其*成员*是同一 `$DSH_HOME/.credentials.yaml` 文档中存储的具体键（例如 `QWEN_API_KEY_1` … `QWEN_API_KEY_8`）。每次解析一个池引用时，本提供方按池的策略挑选一个成员，并通过继承的文件后端解析*那个*成员。凡不是已声明池引用的一切——解析、描述、写入、热重载、销毁——都是文件提供方原样的行为。
 
 轮换位于凭据 seam 而非某个 LLM 适配器，因为该 seam 按操作解析：在每次请求时重新读取键的适配器（直连 DeepSeek 与 pi-ai 适配器都如此）会自动看到下一个成员，无需改动适配器，也无需访问适配器私有状态。
@@ -15,6 +19,9 @@
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `pools` | `{}` | 以适配器所请求的池引用为键的池声明。 |
+| `cooldownEnabled` | `true` | 监听 `llm/stream` 的 `QUOTA`/`RATE_LIMIT` 终止反馈，临时跳过被选成员。 |
+| `cooldownMs` | `60000` | 成员最短冷却时间（毫秒）。 |
+| `cooldownMaxMs` | `3600000` | 成员最长冷却时间；尊重 Retry-After 但不超过此上限。 |
 
 每个池为 `{ policy, members, active? }`：
 
@@ -33,7 +40,7 @@
 - **`round_robin`** 在每次解析时推进每池的内存游标，按声明顺序遍历成员并回绕。游标每次启动都从零开始：新进程从哪个成员起步没有意义，有意义的只是相继解析会推进，所以不持久化任何东西。
 - **`manual`** 始终解析固定的 `active` 成员（未固定或固定项不是成员时取第一个成员），且从不推进，因此选择权归操作者。
 
-错误驱动的 `failover` 被刻意省去。在请求失败时推进需要 `llm/stream` 中的重试 seam，而凭据解析从不经过它；它属于会重试的消费方，而非凭据提供方。这里的轮换是负载分摊而非容错——被限流或吊销的成员在被移除前仍会按次被选中。
+`llm/stream` 反馈现在提供有界的临时冷却，但不会修改凭据。提供方用 `AsyncLocalStorage` 记录当前异步请求实际选中的成员，因此并发乱序失败只会冷却各自成员。只有 `QUOTA` 与 `RATE_LIMIT` 会触发冷却；取消、网络、普通及模型错误不会。Retry-After 会被尊重，但受 `cooldownMaxMs` 限制。所有成员都冷却时返回带 `providerRetryAfterMs` 的可恢复 `RATE_LIMIT`，不会强行使用冷却成员。到期后的首个请求是并发安全的单次探测：成功清除冷却，额度/限流失败则重新冷却。
 
 ## 池引用不是存储槽位
 
@@ -86,6 +93,6 @@ QWEN_API_KEY_3: sk-…
 
 ## 已知限制与推迟事项
 
-- **无错误驱动的 failover**——见[策略](#policies)；坏成员在被移除前仍会按次被选中。重试层的 failover 被推迟。
+- 冷却状态仅在内存中，重启或插件销毁后重置。
 - **游标仅在内存中**——重启不会恢复 round-robin 位置；只有相对推进有意义。
 - 继承 [`credentials-local`](../credentials-local/README.zh.md#known-limitations-and-deferred-work) 的每一项限制，包括同 UID 读取访问与启动时冻结的环境层。

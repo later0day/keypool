@@ -4,6 +4,10 @@ English | [中文](README.zh.md)
 
 Rotating [credentials](../credentials/README.md) provider: one pool reference, many member keys, picked by policy.
 
+## Compatibility
+
+Validated against the production Harness `0.4.0-alpha.2` package APIs with the real `Context` and `LlmRuntime` cooldown tests. The package now pins the exact `0.4.0-alpha.2` credentials, local-credentials, LLM, and settings peers; the existing 0.3-era tests remain part of the suite.
+
 It subclasses [`credentials-local`](../credentials-local/README.md). A *pool reference* is the name an adapter asks for (for example `QWEN_API_KEY`); its *members* are concrete stored keys in the same `$DSH_HOME/.credentials.yaml` document (for example `QWEN_API_KEY_1` … `QWEN_API_KEY_8`). On every resolution of a pool reference this provider picks one member by the pool's policy and resolves *that* member through the inherited file backend. Everything that is not a declared pool reference — resolution, description, writes, hot reload, disposal — is the file provider's behavior unchanged.
 
 Rotation lives at the credential seam, not in an LLM adapter, because the seam is resolved once per operation: an adapter that re-reads its key at each request (both the direct DeepSeek and pi-ai adapters do) automatically sees the next member, with no adapter change and no access to adapter-private state.
@@ -15,6 +19,9 @@ The file-backed fields (`path`, `dshHome`, `watch`, `debounceMs`) carry through 
 | Field | Default | Meaning |
 |---|---|---|
 | `pools` | `{}` | Pool declarations keyed by the pool reference an adapter asks for. |
+| `cooldownEnabled` | `true` | Observe `QUOTA`/`RATE_LIMIT` terminal feedback and temporarily skip the selected member. |
+| `cooldownMs` | `60000` | Minimum member cooldown in milliseconds. |
+| `cooldownMaxMs` | `3600000` | Maximum member cooldown; provider `Retry-After` is honored up to this bound. |
 
 Each pool is `{ policy, members, active? }`:
 
@@ -31,7 +38,7 @@ An empty `pools` leaves the provider a pass-through over the file backend.
 - **`round_robin`** advances a per-pool in-memory cursor on every resolution, walking members in declaration order and wrapping around. The cursor starts at zero each boot: which member a fresh process begins on carries no meaning, only that successive resolutions advance, so nothing is persisted.
 - **`manual`** always resolves the pinned `active` member (or the first member when none is pinned or the pin is not a member) and never advances, so the choice is the operator's.
 
-Error-driven `failover` is deliberately absent. Advancing on a failed request needs the retry seam in `llm/stream`, which credential resolution never sees; it belongs to a retrying consumer, not a credential provider. Rotation here is load-spreading, not resilience — a rate-limited or revoked member is still selected in turn until removed.
+`llm/stream` feedback adds bounded temporary cooling without changing credentials. The provider records the member selected in the current async request using `AsyncLocalStorage`, so out-of-order concurrent failures cool only their own member. Only `QUOTA` and `RATE_LIMIT` failures cool a member; cancellation, transport, ordinary, and model errors do not. Provider `Retry-After` is respected but capped by `cooldownMaxMs`. When all members are cooling, the request returns a recoverable `RATE_LIMIT` error with `providerRetryAfterMs`; it never forces a cooling member. The first request after expiry is a single concurrency-safe probe: success clears the cooldown, while quota/rate-limit feedback starts it again.
 
 ## Pool references are not stored slots
 
@@ -84,6 +91,6 @@ Indirectly, through the consuming LLM adapters, exactly as [`credentials-local`]
 
 ## Known Limitations and Deferred Work
 
-- **No error-driven failover** — see [Policies](#policies); a bad member is selected in turn until removed. A retry-layer failover is deferred.
+- Cooldown state is in memory only and resets on restart or plugin disposal.
 - **The cursor is memory-only** — a restart does not resume a round-robin position; only relative advance is meaningful.
 - Inherits every limitation of [`credentials-local`](../credentials-local/README.md#known-limitations-and-deferred-work), including same-UID read access and frozen-at-launch environment layers.

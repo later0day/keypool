@@ -11,7 +11,7 @@ describe('Config', () => {
       disabled: isVolatile(parsed.disabled) ? parsed.disabled.get() : parsed.disabled,
       poolInfo: isVolatile(parsed.poolInfo) ? parsed.poolInfo.get() : parsed.poolInfo,
     })
-      .toEqual({ path: '/tmp/creds.yaml', watch: true, debounceMs: 100, pools: {}, disabled: [], poolInfo: [] })
+      .toEqual({ path: '/tmp/creds.yaml', watch: true, debounceMs: 100, pools: {}, cooldownEnabled: true, cooldownMs: 60000, cooldownMaxMs: 3600000, disabled: [], poolInfo: [] })
   })
 
   it('defaults a pool policy to round_robin', () => {

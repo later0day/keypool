@@ -15,9 +15,8 @@ import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
  *   first member when none is pinned), so the choice is the operator's, not the
  *   provider's.
  *
- * Error-driven `failover` is deliberately absent: advancing on a failed request
- * requires the retry seam in `llm/stream`, which this credential-resolution path
- * never sees. It belongs to a retrying consumer, not to a credential provider.
+ * Quota/rate-limit cooling excludes unavailable members before applying either
+ * policy. It does not replay or retry the failed request.
  */
 export type Policy = 'round_robin' | 'manual'
 

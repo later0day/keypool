@@ -18,6 +18,8 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { LlmError, type LlmFailure, type StreamChunk } from '@deepseek-ai/dsh-llm'
 // Type-only: brings the `@deepseek-ai/cordis` Context augmentation
 // (`settings: SettingsForms`) into scope so `ctx.settings` type-checks.
 import type {} from '@deepseek-ai/dsh-settings'
@@ -27,6 +29,10 @@ import { Config, resolvePools } from './config.ts'
 import type { PoolSpec } from './types.ts'
 import { pickMember } from './pick.ts'
 import { getDisabledMembers } from './host/settings.ts'
+
+interface Cooldown { until: number; probe?: RequestState }
+interface Selection { member: CredentialRef; cooldown?: Cooldown }
+interface RequestState { selections: Map<CredentialRef, Selection> }
 
 /**
  * Rotating credentials provider. Subclasses the file-backed provider and
@@ -47,10 +53,20 @@ export class KeypoolCredentialProvider extends LocalCredentialProvider {
    * successive resolutions advance, so there is nothing to persist.
    */
   private readonly cursors = new Map<string, number>()
+  private readonly requests = new AsyncLocalStorage<RequestState>()
+  private readonly cooldowns = new Map<CredentialRef, Cooldown>()
 
   constructor(ctx: Context, config: Config) {
     super(ctx, config)
     this.pools = resolvePools(config.pools)
+    if ((config.cooldownMaxMs ?? 3600000) < (config.cooldownMs ?? 60000)) {
+      throw new Error('credentials-keypool: cooldownMaxMs must be at least cooldownMs')
+    }
+    if (config.cooldownEnabled !== false) {
+      ctx.inject(['llm'], (child) => {
+        child.on('llm/stream', (options, next) => this.observe(next, options.signal))
+      })
+    }
     ctx.inject(['settings'], (child) => {
       child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
       const poolInfoValue = Object.entries(this.pools).map(([name, spec]) => ({
@@ -81,11 +97,86 @@ export class KeypoolCredentialProvider extends LocalCredentialProvider {
    * @returns the chosen member reference.
    */
   private nextMember(ref: CredentialRef, spec: PoolSpec): CredentialRef {
+    const request = this.requests.getStore()
+    const existing = request?.selections.get(ref)
+    if (existing !== undefined) return existing.member
     const cursor = this.cursors.get(ref) ?? 0
     const disabled = getDisabledMembers(this.config)
-    const { ref: member, nextCursor } = pickMember(spec, cursor, disabled)
+    const now = Date.now()
+    const available = spec.members.filter(member => {
+      const state = this.cooldowns.get(member)
+      return !disabled.has(member) && (state === undefined
+        || (state.until <= now && state.probe === undefined && request !== undefined))
+    })
+    if (available.length === 0) {
+      const delay = Math.max(1, Math.min(...spec.members.map(member =>
+        Math.max(1, (this.cooldowns.get(member)?.until ?? now + (this.config.cooldownMs ?? 60000)) - now))))
+      throw new LlmError('credentials-keypool: no eligible pool member; retry after the cooldown or enable a member', 'RATE_LIMIT', { providerRetryAfterMs: delay })
+    }
+    const { ref: member, nextCursor } = pickMember({ ...spec, members: available }, cursor)
     this.cursors.set(ref, nextCursor)
+    const cooldown = this.cooldowns.get(member)
+    if (request !== undefined) {
+      if (cooldown !== undefined) cooldown.probe = request
+      request.selections.set(ref, { member, cooldown })
+    }
     return member
+  }
+
+  private observe(next: () => AsyncIterable<StreamChunk>, signal?: AbortSignal): AsyncIterable<StreamChunk> {
+    const request: RequestState = { selections: new Map() }
+    const owner = this
+    return (async function* () {
+      let success = false
+      let failure: LlmFailure | undefined
+      // Async generators execute lazily: scope creation AND every iterator step.
+      let iterator: AsyncIterator<StreamChunk> | undefined
+      try {
+        iterator = owner.requests.run(request, () => next()[Symbol.asyncIterator]())
+        while (true) {
+          const activeIterator = iterator
+          const item = await owner.requests.run(request, () => activeIterator.next())
+          if (item.done) break
+          if (item.value.type === 'finish') {
+            const reason = item.value.reason
+            if (reason.kind === 'error') failure = reason.failure
+            else if (reason.kind !== 'aborted') success = true
+          }
+          // Apply feedback before exposing a terminal chunk to an early-returning consumer.
+          if (failure !== undefined && !signal?.aborted) owner.cool(request, failure)
+          yield item.value
+        }
+      } catch (error) {
+        success = false
+        if (error instanceof LlmError && !signal?.aborted) owner.cool(request, error.failure)
+        throw error
+      } finally {
+        try {
+          const activeIterator = iterator
+          await owner.requests.run(request, () => activeIterator?.return?.())
+        } finally {
+          for (const selection of request.selections.values()) {
+            const state = owner.cooldowns.get(selection.member)
+            if (state !== selection.cooldown || state?.probe !== request) continue
+            if (success && failure === undefined && !signal?.aborted) owner.cooldowns.delete(selection.member)
+            else state.probe = undefined
+          }
+        }
+      }
+    })()
+  }
+
+  private cool(request: RequestState, failure: LlmFailure): void {
+    if (failure.code !== 'QUOTA' && failure.code !== 'RATE_LIMIT') return
+    // Multiple distinct credentials in one stream have ambiguous attribution.
+    const members = new Set([...request.selections.values()].map(selection => selection.member))
+    if (members.size !== 1) return
+    const duration = Math.min(this.config.cooldownMaxMs ?? 3600000,
+      Math.max(this.config.cooldownMs ?? 60000, failure.providerRetryAfterMs ?? 0))
+    for (const member of members) {
+      const until = Math.max(this.cooldowns.get(member)?.until ?? 0, Date.now() + duration)
+      this.cooldowns.set(member, { until })
+    }
   }
 
   override resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
