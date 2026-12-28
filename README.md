@@ -6,7 +6,7 @@ Rotating [credentials](../credentials/README.md) provider: one pool reference, m
 
 ## Compatibility
 
-Validated against the production Harness `0.4.0-alpha.2` package APIs with the real `Context` and `LlmRuntime` cooldown tests. The package now pins the exact `0.4.0-alpha.2` credentials, local-credentials, LLM, and settings peers; the existing 0.3-era tests remain part of the suite.
+Validated in isolation against DSH `0.4.0-rc.1` at Host commit `a27af8b2`, using the same Host Cordis `4.3.0` and LLM singleton. DSH peers are pinned to exact `0.4.0-rc.1`. All 39 tests pass, including the eight real `Context`/`LlmRuntime` cooldown tests. The cooldown implementation from keypool `343402ef` is unchanged. See [rc1 validation](RC1-VALIDATION.md) for reproducible commands and scope.
 
 It subclasses [`credentials-local`](../credentials-local/README.md). A *pool reference* is the name an adapter asks for (for example `QWEN_API_KEY`); its *members* are concrete stored keys in the same `$DSH_HOME/.credentials.yaml` document (for example `QWEN_API_KEY_1` … `QWEN_API_KEY_8`). On every resolution of a pool reference this provider picks one member by the pool's policy and resolves *that* member through the inherited file backend. Everything that is not a declared pool reference — resolution, description, writes, hot reload, disposal — is the file provider's behavior unchanged.
 

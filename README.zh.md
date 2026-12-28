@@ -6,7 +6,7 @@
 
 ## 兼容性
 
-已使用生产 Harness `0.4.0-alpha.2` 的真实包 API 验证，包括真实 `Context` 与 `LlmRuntime` 冷却测试。现在凭据、凭据本地后端、LLM 和设置 peer 均精确固定为 `0.4.0-alpha.2`；原有 0.3 时代测试仍保留在测试套件中。
+已在隔离环境使用 Host 提交 `a27af8b2` 的 DSH `0.4.0-rc.1`、同一 Cordis `4.3.0` 与 LLM 单例验证，DSH peer 精确固定为 `0.4.0-rc.1`。39 项测试全部通过，包含 8 项真实 `Context` / `LlmRuntime` 冷却测试；keypool `343402ef` 的冷却实现未改动。可复现命令与范围见 [rc1 验证记录](RC1-VALIDATION.md)。
 
 它子类化 [`credentials-local`](../credentials-local/README.zh.md)。*池引用*是适配器所请求的名字（例如 `QWEN_API_KEY`）；其*成员*是同一 `$DSH_HOME/.credentials.yaml` 文档中存储的具体键（例如 `QWEN_API_KEY_1` … `QWEN_API_KEY_8`）。每次解析一个池引用时，本提供方按池的策略挑选一个成员，并通过继承的文件后端解析*那个*成员。凡不是已声明池引用的一切——解析、描述、写入、热重载、销毁——都是文件提供方原样的行为。
 
