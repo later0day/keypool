@@ -55,10 +55,10 @@
   "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.3.0",
-    "@deepseek-ai/dsh-credentials": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-credentials-local": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-settings": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-credentials": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-credentials-local": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-llm": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-settings": ">=0.4.0-rc.1 <0.5.0",
     "react": "^18.3.1"
   },
   "dependencies": {
